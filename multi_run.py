@@ -180,6 +180,12 @@ def run_one(acc, dry_run=False):
 def main():
     args = parse_args()
     accounts = load_accounts(os.path.join(ROOT, args.accounts) if not os.path.isabs(args.accounts) else args.accounts)
+    valid_modes = ("both", "chapters", "homework")
+    for a in accounts:
+        m = a.get("mode", "both")
+        if m not in valid_modes:
+            raise SystemExit(f"账号 {a.get('name') or a.get('username')} 的 mode={m!r} 无效，"
+                             f"只能是 {' / '.join(valid_modes)}")
     accounts = [a for a in accounts if a.get("enabled", True)]
     if args.only:
         want = {x.strip() for x in args.only.split(",") if x.strip()}

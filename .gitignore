@@ -162,3 +162,13 @@ requirements.local.txt
 作业列表.txt
 .venv/
 libs/
+
+# 公式渲染与本地缓存
+_mathjax/node_modules/
+_hf/
+公式预览.html
+preview*.png
+cookies_raw.txt
+cookies.txt.bak
+accounts.json
+runs/

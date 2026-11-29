@@ -1,0 +1,70 @@
+name: 多账号刷课
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  # schedule:
+  #   - cron: "0 0 * * *"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: 拷贝代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: 安装依赖
+        run: pip install -r ./requirements.txt
+
+      - name: 恢复答题缓存
+        uses: actions/cache@v4
+        with:
+          path: runs/*/cache.json
+          key: runs-cache-${{ github.run_id }}
+          restore-keys: runs-cache-
+
+      - name: 生成 config.ini
+        env:
+          TIKU_ENDPOINT: ${{ secrets.TIKU_ENDPOINT }}
+          TIKU_KEY: ${{ secrets.TIKU_KEY }}
+          TIKU_MODEL: ${{ secrets.TIKU_MODEL }}
+        run: |
+          cat > config.ini <<EOF
+          [tiku]
+          provider=AI
+          endpoint=$TIKU_ENDPOINT
+          key=$TIKU_KEY
+          model=$TIKU_MODEL
+          min_interval_seconds=5
+          http_proxy=
+          submit=true
+          cover_rate=0.8
+          delay=1.0
+          use_cache=true
+          true_list=正确,对,√,是
+          false_list=错误,错,×,否,不对,不正确
+          EOF
+
+      - name: 写入多账号配置
+        env:
+          ACCOUNTS_JSON: ${{ secrets.ACCOUNTS_JSON }}
+        run: printf '%s' "$ACCOUNTS_JSON" > accounts.json
+
+      - name: 多账号运行
+        run: python multi_run.py
+
+      - name: 上传运行记录
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runs
+          path: runs/**
+          if-no-files-found: ignore

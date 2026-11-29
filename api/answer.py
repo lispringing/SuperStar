@@ -1136,6 +1136,7 @@ class AI(Tiku):
             system_prompt = (
                 "本题为填空题，你必须根据语境和相关知识填入合适的内容，以json格式输出正确的答案，"
                 "示例回答：{\"Answer\": [\"答案\"]}。不要使用MD语法。"
+                "若答案含数学式子请用 LaTeX 并用 $...$ 包裹（如 $x^2$、$\\frac{a}{b}$），化学式用 \\ce{}。"
             )
             user_text = f"题目：{q_info['title']}"
         elif q_info['type'] == 'judgement':
@@ -1148,6 +1149,8 @@ class AI(Tiku):
             system_prompt = (
                 "本题为简答题，请根据题目回答问题，以json格式输出，"
                 "示例回答：{\"Answer\": [\"这是我的答案\"]}。不要使用MD语法。"
+                "涉及计算/公式时请把公式写成 LaTeX 并用 $...$ 包裹（如 $\\frac{a}{b}$、$\\sqrt{x}$、$\\ce{Na2CO3}$），"
+                "文字说明与公式混排，分步写清楚。"
             )
             user_text = f"题目：{q_info['title']}"
 

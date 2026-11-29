@@ -1,0 +1,11 @@
+{
+  "name": "superstar-mathjax",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TeX -> SVG renderer used by api/mathfmt.py",
+  "main": "tex2svg.js",
+  "type": "commonjs",
+  "dependencies": {
+    "mathjax-full": "^3.2.1"
+  }
+}
