@@ -20,7 +20,7 @@ accounts.json 格式：
     "name": "alice",
     "username": "18000000000",
     "password": "xxx",
-    "courses": ["268741619"],
+    "courses": ["266408986"],
     "mode": "both",
     "speed": 2,
     "jobs": 2,
@@ -28,18 +28,47 @@ accounts.json 格式：
     "no_cache": true,
     "homework_submit": true,
     "homework_limit": 0,
-    "homework_enc": {"268741619": "<课程enc>"}
+    "homework_enc": {"266408986": "2f958e8fa8f5c25e5a86978127cf9ab6"}
   }
 ]
 """
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_PRINT_LOCK = threading.Lock()
+# 这些行会实时打印到控制台（完整内容仍在 runs/<name>/run.log）
+_PROGRESS_KEYS = ("当前章节", "开始学习课程", "章节：", "提交", "登录", "错误", "失败",
+                  "警告", "跳过", "任务点", "课程列表", "未找到", "完成", "重试",
+                  "开始任务", "视频进度", "任务完成", "瞬间完成", "未通过")
+
+
+def _emit(name, line):
+    with _PRINT_LOCK:
+        print(f"[{name}] {line}", flush=True)
+
+
+def _pump(proc, log, name):
+    """边读子进程输出边写日志，并实时打印关键进度行"""
+    tail = ""
+    for raw in proc.stdout:
+        log.write(raw)
+        log.flush()
+        line = _ANSI_RE.sub("", raw).replace("\r", " ").strip()
+        if not line:
+            continue
+        tail = line
+        if any(k in line for k in _PROGRESS_KEYS):
+            _emit(name, line)
+    return tail
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(ROOT, "runs")
@@ -108,6 +137,8 @@ def chapter_cmd(acc):
         cmd.append("--redo-finished")
     if acc.get("no_cache"):
         cmd.append("--no-cache")
+    if acc.get("skip_work"):
+        cmd.append("--skip-work")
     return cmd
 
 
@@ -167,13 +198,38 @@ def run_one(acc, dry_run=False):
             log.write(f"\n--- {label} ---\n")
             log.flush()
             t0 = time.time()
-            p = subprocess.run(cmd, cwd=d, stdout=log, stderr=subprocess.STDOUT,
-                               env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
+            _emit(name, f">> {label} 开始")
+            p = subprocess.Popen(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                 env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+                                      "PYTHONUNBUFFERED": "1", "TQDM_DISABLE": "1", "SUPERSTAR_NONINTERACTIVE": "1"})
+            _stop_hb = threading.Event()
+
+            def _heartbeat(_name=name, _label=label, _t0=t0, _stop=_stop_hb):
+                while not _stop.wait(60):
+                    _emit(_name, f"…仍在运行（{_label}），已 {time.time() - _t0:.0f}s")
+
+            _hb = threading.Thread(target=_heartbeat, daemon=True)
+            _hb.start()
+            try:
+                tail = _pump(p, log, name)
+                rc = p.wait()
+            finally:
+                _stop_hb.set()
+            try:
+                p.stdout.close()
+            except Exception:
+                pass
             cost = time.time() - t0
-            log.write(f"\n[{label}] exit={p.returncode} cost={cost:.0f}s\n")
+            log.write(f"\n[{label}] exit={rc} cost={cost:.0f}s\n")
             log.flush()
-            results.append((label, p.returncode, cost))
-            print(f"[{name}] {label} 结束 exit={p.returncode} 用时 {cost:.0f}s")
+            results.append((label, rc, cost, tail))
+            if rc == 0:
+                _emit(name, f"<< {label} 完成，用时 {cost:.0f}s")
+            elif rc == 3221225786:
+                _emit(name, f"<< {label} 被中断（Ctrl+C），用时 {cost:.0f}s")
+            else:
+                _emit(name, f"<< {label} 失败 exit={rc}，用时 {cost:.0f}s | {tail[:140]}")
     return name, results
 
 
@@ -193,6 +249,12 @@ def main():
     if not accounts:
         raise SystemExit("没有要运行的账号")
 
+    for a in accounts:
+        for c in a.get("courses") or []:
+            s = str(c)
+            if not s.isdigit() or not (6 <= len(s) <= 10):
+                print(f"[警告] {a.get('name')} 的课程ID {s} 看起来不对（正常是 9 位数字），"
+                      f"可能导致“未找到指定课程ID”")
     print(f"共 {len(accounts)} 个账号，并发执行（每账号独立目录 runs/<name>/）")
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=len(accounts)) as pool:
@@ -203,13 +265,17 @@ def main():
         print("\n===== 汇总 =====")
         lines = ["# 多账号运行汇总", "", f"生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}", ""]
         for name, results in summary:
-            ok = all(rc == 0 for _, rc, _ in results)
-            print(f"- {name}: {'全部步骤成功' if ok else '有失败步骤'}")
+            ok = all(rc == 0 for _, rc, _, _ in results)
+            detail = "" if ok else next((t for _, rc, _, t in results if rc != 0), "")
+            print(f"- {name}: {'全部步骤成功' if ok else '有失败步骤'}"
+                  + (f" | {detail[:100]}" if detail else ""))
             lines.append(f"## {name}")
             lines.append("")
             lines.append(f"- 结果：{'全部成功' if ok else '有失败'}")
-            for label, rc, cost in results:
+            for label, rc, cost, tail in results:
                 lines.append(f"- {label}: exit={rc}, {cost:.0f}s")
+                if rc != 0 and tail:
+                    lines.append(f"  - 最后输出：{tail[:200]}")
             lines.append("")
         with open(os.path.join(RUNS, "summary.md"), "w", encoding="utf8") as f:
             f.write("\n".join(lines))

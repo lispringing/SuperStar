@@ -444,7 +444,15 @@ def _process_question(div_tag, font_decoder=None) -> Dict[str, Any]:
     # 解析题目和选项
     q_title = _extract_title(title_div, font_decoder)
     q_options = []
+    option_letters = []
     for idx, li in enumerate(options_list):
+        _span = li.find("span", class_="num_option")
+        _letter = ""
+        if _span and _span.get("data"):
+            _letter = _span.get("data").strip().upper()
+        elif li.get("aria-label"):
+            _letter = li["aria-label"].strip().split(" ")[0].upper()
+        option_letters.append(_letter or chr(65 + idx))
         _text = _extract_choices(li, font_decoder)
         # 选项没有 A/B/C/D 前缀时按 DOM 顺序补上，保证字母与页面显示一致
         if not re.match(r'^[A-Za-z]\s*[.、:：)?）]', _text):
@@ -458,6 +466,7 @@ def _process_question(div_tag, font_decoder=None) -> Dict[str, Any]:
         "id": question_id,
         "title": q_title,
         "options": q_options,
+        "option_letters": option_letters,
         "type": q_type,
         "answerField": {
             f"answer{question_id}": "",

@@ -172,3 +172,6 @@ cookies_raw.txt
 cookies.txt.bak
 accounts.json
 runs/
+
+# 交互式运行记住的选择（含手机号）
+.run_profile.json

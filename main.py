@@ -2,6 +2,9 @@
 import argparse
 import configparser
 import enum
+import getpass
+import json
+import os
 import sys
 import threading
 import time
@@ -45,6 +48,37 @@ def str_to_bool(value):
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".run_profile.json")
+
+
+def _load_profile():
+    try:
+        with open(PROFILE_PATH, encoding="utf8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _clear_profile():
+    try:
+        os.remove(PROFILE_PATH)
+        print("已清除记住的账号和课程")
+    except FileNotFoundError:
+        print("本来就没有记住的账号")
+    except Exception as e:
+        print(f"清除失败: {e}")
+
+
+def _save_profile(**kwargs):
+    data = _load_profile()
+    data.update({k: v for k, v in kwargs.items() if v not in (None, "")})
+    try:
+        with open(PROFILE_PATH, "w", encoding="utf8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 def parse_args():
@@ -98,6 +132,18 @@ def parse_args():
         help="强制重新处理平台标记为已完成的章节（用于补救保存但未提交的测验）",
     )
 
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="清除记住的账号和课程（.run_profile.json），重新交互选择",
+    )
+
+    parser.add_argument(
+        "--skip-work",
+        action="store_true",
+        help="跳过章节测验/前测任务点，只做视频、文档等（测验不提交，章节可能保持未完成）",
+    )
+
     # 在解析之前捕获 -h 的行为
     if len(sys.argv) == 2 and sys.argv[1] in {"-h", "--help"}:
         parser.print_help()
@@ -141,6 +187,8 @@ def load_config_from_file(config_path):
             common_config["redo_finished"] = str_to_bool(common_config["redo_finished"])
         if "no_cache" in common_config:
             common_config["no_cache"] = str_to_bool(common_config["no_cache"])
+        if "skip_work" in common_config:
+            common_config["skip_work"] = str_to_bool(common_config["skip_work"])
 
     # 检查并读取tiku节
     if config.has_section("tiku"):
@@ -158,18 +206,26 @@ def load_config_from_file(config_path):
 
 
 def build_config_from_args(args):
-    """从命令行参数构建配置"""
+    """从命令行参数构建配置（未传的参数沿用上次交互选择）"""
+    profile = {} if args.reset else _load_profile()
+    if args.list:
+        course_list = [item.strip() for item in args.list.split(",") if item.strip()]
+    else:
+        course_list = profile.get("courses") or None
     common_config = {
         "use_cookies": args.use_cookies,
-        "username": args.username,
+        "username": args.username or profile.get("username"),
         "password": args.password,
-        "course_list": [item.strip() for item in args.list.split(",") if item.strip()] if args.list else None,
-        "speed": args.speed if args.speed else 1.0,
+        "course_list": course_list,
+        "speed": args.speed if args.speed != 1.0 else profile.get("speed", 1.0),
         "jobs": args.jobs,
         "notopen_action": args.notopen_action if args.notopen_action else "retry",
         "verbose": args.verbose,
         "redo_finished": args.redo_finished,
         "no_cache": args.no_cache,
+        "skip_work": args.skip_work,
+        "_explicit_courses": bool(args.list),
+        "_explicit_user": bool(args.username),
     }
     return common_config, {}, {}
 
@@ -182,22 +238,69 @@ def init_config():
         common_config, tiku_config, notification_config = load_config_from_file(args.config)
         if args.verbose:
             common_config["verbose"] = True
+        common_config["_explicit_courses"] = bool(common_config.get("course_list"))
+        common_config["_explicit_user"] = bool(common_config.get("username"))
         return common_config, tiku_config, notification_config
     else:
         return build_config_from_args(args)
 
 
 
+def _resolve_username(common_config, use_cookies=False):
+    """交互确认账号：显示上次手机号，回车沿用，输入新号码切换账号"""
+    username = common_config.get("username") or ""
+    saved = _load_profile().get("username") or ""
+    can_prompt = (not use_cookies and not common_config.get("_explicit_user")
+                  and os.environ.get("SUPERSTAR_NONINTERACTIVE") != "1"
+                  and sys.stdin.isatty())
+    if can_prompt:
+        default = username or saved
+        tip = (f"手机号 [上次: {default}]（回车沿用，输入新号码切换）: "
+               if default else "手机号: ")
+        raw = input(tip).strip()
+        if raw:
+            username = raw
+        elif default:
+            username = default
+        while not username:
+            username = input("手机号不能为空，请重新输入: ").strip()
+        if saved and username != saved:
+            _save_profile(courses=[])
+            common_config["course_list"] = None
+            common_config["_explicit_courses"] = False
+            common_config["password"] = ""
+            print(f"已切换账号：{saved} -> {username}，课程需要重新选择，密码请重新输入")
+    if username:
+        _save_profile(username=username)
+    return username
+
+
+def _resolve_password(common_config, use_cookies=False):
+    """交互输入密码（不回显）；-p 已提供则直接使用"""
+    password = common_config.get("password", "")
+    if not password and not use_cookies:
+        try:
+            password = getpass.getpass("密码（输入不回显）: ")
+        except Exception:
+            try:
+                password = input("密码: ")
+            except Exception:
+                password = ""
+        common_config["password"] = password
+    if not password and not use_cookies:
+        raise InputFormatError("未提供密码，且当前不是交互终端；请用 -p 指定密码")
+    return password
+
+
 def init_chaoxing(common_config, tiku_config):
     """初始化超星实例"""
-    username = common_config.get("username", "")
-    password = common_config.get("password", "")
     use_cookies = common_config.get("use_cookies", False)
-    
-    # 如果没有提供用户名密码，从命令行获取
-    if (not username or not password) and not use_cookies:
-        username = input("请输入你的手机号, 按回车确认\n手机号:")
-        password = input("请输入你的密码, 按回车确认\n密码:")
+    username = _resolve_username(common_config, use_cookies)
+    password = common_config.get("password", "")
+    if not username and not use_cookies:
+        raise InputFormatError("未提供账号，且当前不是交互终端；请用 -u 指定手机号")
+    password = _resolve_password(common_config, use_cookies)
+    common_config["username"] = username
     
     account = Account(username, password)
     
@@ -234,6 +337,9 @@ def init_chaoxing(common_config, tiku_config):
     chaoxing = Chaoxing(account=account, tiku=tiku, query_delay=query_delay)
     # 强制重做已完成章节（补救“已保存未提交”的测验）
     chaoxing.force_redo = bool(common_config.get("redo_finished", False))
+    chaoxing.skip_work = bool(common_config.get("skip_work", False))
+    if chaoxing.skip_work:
+        logger.warning("已开启 --skip-work：章节测验/前测任务点将全部跳过，只做视频、文档等")
     if chaoxing.force_redo:
         logger.warning("已开启 --redo-finished：平台标记为已完成的章节也会重新处理")
     
@@ -448,6 +554,13 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
     if job_info.get("notOpen", False):
         return ChapterResult.NOT_OPEN
 
+    # 只刷视频/文档：跳过所有章节测验任务点
+    if getattr(chaoxing, "skip_work", False):
+        _work_count = sum(1 for j in jobs if j.get("type") == "workid")
+        if _work_count:
+            jobs = [j for j in jobs if j.get("type") != "workid"]
+            logger.info(f'章节：{point["title"]} 按要求跳过 {_work_count} 个测验任务点')
+
     # 强制重做模式：已完成的章节只处理测验（workid），不重看视频/文档
     if getattr(chaoxing, "force_redo", False) and point["has_finished"]:
         work_jobs = [j for j in jobs if j.get("type") == "workid"]
@@ -501,20 +614,38 @@ def process_course(chaoxing: Chaoxing, course:dict[str, Any], config: dict):
 
     tqdm.format_sizeof = _old_format_sizeof
 
-def filter_courses(all_course, course_list):
-    """过滤要学习的课程"""
-    if not course_list:
-        # 手动输入要学习的课程ID列表
-        print("*" * 10 + "课程列表" + "*" * 10)
-        for course in all_course:
-            print(f"ID: {course['courseId']} 课程名: {course['title']}")
-        print("*" * 28)
-        try:
-            course_list = input(
-                "请输入想要学习的课程列表,以逗号分隔,例: 2151141,189191,198198\n"
-            ).split(",")
-        except Exception as e:
-            raise InputFormatError("输入格式错误") from e
+def filter_courses(all_course, course_list, allow_change=True):
+    """过滤要学习的课程；交互模式下可沿用或修改上次选择"""
+    _interactive = (allow_change and sys.stdin.isatty()
+                    and not os.environ.get("SUPERSTAR_NONINTERACTIVE"))
+    if _interactive:
+        _current = {str(c) for c in (course_list or [])}
+        print("=" * 12 + " 课程列表 " + "=" * 12)
+        for _idx, _course in enumerate(all_course, 1):
+            _mark = "   <- 当前" if _course["courseId"] in _current else ""
+            print(f"  {_idx}) {_course['title']}   [{_course['courseId']}]{_mark}")
+        print("=" * 30)
+        if _current:
+            print("直接回车=沿用上次；输入序号/课程ID=重新选择；输入 a=全部")
+        else:
+            print("输入序号（可多选，如 1,3）或课程ID；回车=全部")
+        _raw = input("选择: ").strip()
+        if _raw.lower() == "a":
+            course_list = []
+        elif _raw:
+            _picked = []
+            for _token in _raw.replace("，", ",").split(","):
+                _token = _token.strip()
+                if not _token:
+                    continue
+                if _token.isdigit() and len(_token) <= 2 and 1 <= int(_token) <= len(all_course):
+                    _picked.append(all_course[int(_token) - 1]["courseId"])
+                else:
+                    _picked.append(_token)
+            course_list = _picked
+    elif not course_list:
+        logger.warning("未指定课程ID，将学习全部课程")
+        return all_course
     course_list = [str(course_id).strip() for course_id in course_list if str(course_id).strip()]
     if not course_list:
         logger.warning("未指定课程ID，将学习全部课程")
@@ -575,7 +706,11 @@ def main():
         all_course = chaoxing.get_course_list()
         
         # 过滤要学习的课程
-        course_task = filter_courses(all_course, common_config.get("course_list"))
+        course_task = filter_courses(all_course, common_config.get("course_list"),
+                                     allow_change=not common_config.get("_explicit_courses", False))
+        _save_profile(username=common_config.get("username", ""),
+                      courses=[c["courseId"] for c in course_task],
+                      speed=common_config.get("speed", 1.0))
         
         # 开始学习
         logger.info(f"课程列表过滤完毕, 当前课程任务数量: {len(course_task)}")

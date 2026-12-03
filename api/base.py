@@ -572,6 +572,7 @@ class Chaoxing:
         duration = int(_video_info["duration"])
         play_time = int(_job["playTime"]) // 1000
         last_log_time = 0
+        _next_pct = 10
         last_iter = time.time()
         wait_time = int(random.uniform(30, 90))
         if _speed > 1:
@@ -626,6 +627,13 @@ class Chaoxing:
                 last_log_time = play_time
 
                 logger.trace("Progress logged")
+
+            # 每 10% 打一条进度，方便多账号运行时看到"还在动"
+            if duration:
+                _pct = play_time / duration * 100
+                if _pct >= _next_pct:
+                    logger.info(f"视频进度 {min(int(_pct), 100)}% ({int(play_time)}/{duration}s)：{_job['name']}")
+                    _next_pct = min(110, _next_pct + 10)
 
             # Uploading the progress takes time, we assume that the video is still playing in the background, this manually calculates the time elapsed
             dt = (time.time() - last_iter) * _speed
@@ -1056,6 +1064,15 @@ class Chaoxing:
                     logger.info(f"成功获取到答案：{answer}")
                     q[f'answerSource{q["id"]}'] = "cover"
                     found_answers += 1
+            # 选项乱序：页面显示字母 -> 服务端原始字母（学习通 randomOptions）
+            _map = q.get("option_letters")
+            if _map and answer and q["type"] in ("single", "multiple"):
+                _translated = "".join(
+                    _map[ord(_ch) - 65] for _ch in str(answer).upper()
+                    if "A" <= _ch <= "H" and ord(_ch) - 65 < len(_map)
+                )
+                if _translated:
+                    answer = "".join(sorted(set(_translated))) if q["type"] == "multiple" else _translated
             # 填充答案
             q["answerField"][f'answer{q["id"]}'] = answer
             logger.info(f'{q["title"]} 填写答案为 {answer}')
