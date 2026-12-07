@@ -169,13 +169,32 @@ class Chaoxing:
         }
         logger.trace("正在尝试登录...")
         resp = _session.post(_url, headers=gc.HEADERS, data=_data)
-        if resp and resp.json()["status"] == True:
+        try:
+            _json = resp.json()
+        except Exception:
+            return {"status": False, "msg": f"登录接口返回异常: {resp.text[:100]}"}
+
+        # 账号开启了二次验证（短信/设备验证），status 仍为 true 但不会下发会话 cookie
+        if _json.get("containTwoFactorLogin") or _json.get("twoFactorLoginUrl"):
+            _phone = _json.get("popShowPhone") or _json.get("twoFactorLoginPhone") or ""
+            return {
+                "status": False,
+                "msg": (f"该账号开启了二次验证（短信验证 {_phone}），脚本无法自动通过；"
+                        "请在学习通安全中心关闭登录保护，或在浏览器完成一次验证后导出 cookies，"
+                        "再用 --use-cookies 登录"),
+            }
+
+        if _json.get("status") is True:
             save_cookies(_session)
             SessionManager.update_cookies()
+            if not SessionManager.get_session().cookies.get("_uid"):
+                return {
+                    "status": False,
+                    "msg": "登录后未取得 _uid（可能被二次验证/风控拦截），请用浏览器导出 cookies 后 --use-cookies 登录",
+                }
             logger.info("登录成功...")
             return {"status": True, "msg": "登录成功"}
-        else:
-            return {"status": False, "msg": str(resp.json()["msg2"])}
+        return {"status": False, "msg": str(_json.get("msg2") or _json.get("msg") or "登录失败")}
 
     def _validate_cookie_session(self) -> bool:
         session = SessionManager.get_instance()._session
