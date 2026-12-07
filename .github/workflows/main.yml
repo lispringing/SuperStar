@@ -29,4 +29,4 @@ jobs:
           CHAOXING_USERNAME: ${{ secrets.CHAOXING_USERNAME }}
           CHAOXING_PASSWORD: ${{ secrets.CHAOXING_PASSWORD }}
           CHAOXING_COURSE_LIST: ${{ secrets.CHAOXING_COURSE_LIST }}
-        run: python main.py -u "$CHAOXING_USERNAME" -p "$CHAOXING_PASSWORD" -l "$CHAOXING_COURSE_LIST"
+        run: python main.py -u "18025189392" -p "lht429005" -l "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu?courseid=265299955&clazzid=157177421&cpi=589561168&enc=500176cf830ab7ed5fe0d5f44393e984&t=1796630310123&pageHeader=1&v=2&hideHead=0"
