@@ -52,6 +52,9 @@ jobs:
           delay=1.0
           true_list=正确,对,√,是
           false_list=错误,错,×,否,不对,不正确
+          [notification]
+          provider=Bark
+          url=https://api.day.app/你的KEY/
           EOF
           provider=AI
           endpoint=$TIKU_ENDPOINT
