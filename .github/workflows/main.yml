@@ -1,32 +1,91 @@
 name: 刷课
- 
-on: 
+
+on:
   push:
     branches: [ main ]
-  #是否开始每天8点定时刷课，若要开启请把下面两行注释去掉
-  #schedule:
-  #  - cron: "0 8 * * *" 
-    
-jobs: 
+  workflow_dispatch:            # 允许在 Actions 页面手动点运行
+  # schedule:                   # 想每天定时跑，取消下面两行的注释（详见第 6 节）
+  #   - cron: "0 0 * * *"
+
+jobs:
   Start:
-    runs-on: ubuntu-latest # 在最新版本的 Ubuntu 操作系统环境下运行
-    steps: # 要执行的步骤
-      - name: 拷贝代码
-        uses: actions/checkout@v4  # 用于将github代码仓库的代码拷贝到工作目录中
- 
-      - name: 设置python环境
-        uses: actions/setup-python@v5 # 用于设置 Python 环境，它允许你指定要在工作环境中使用的 Python 版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 350        # GitHub 单次任务上限 6 小时，留点余量
+
+    steps:
+      - name: 1. 拷贝代码
+        uses: actions/checkout@v4
+
+      - name: 2. 安装 Python
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.13'  # 选择要用的Python版本
- 
-      - name: 安装依赖包
-        run: | # 安装依赖包
-          pip install -r ./requirements.txt 
-          
-      
-      - name: Run main.py
+          python-version: '3.13'
+
+      - name: 3. 安装依赖
+        run: pip install -r ./requirements.txt
+
+      - name: 4. 恢复答题缓存
+        uses: actions/cache@v4
+        with:
+          path: cache.json
+          key: tiku-cache-${{ github.run_id }}
+          restore-keys: tiku-cache-
+
+      - name: 5. 生成 config.ini
+        env:
+          TIKU_ENDPOINT: ${{ secrets.TIKU_ENDPOINT }}
+          TIKU_KEY: ${{ secrets.TIKU_KEY }}
+          TIKU_MODEL: ${{ secrets.TIKU_MODEL }}
+          NOTIFY_URL: ${{ secrets.NOTIFY_URL }}
+        run: |
+          cat > config.ini <<EOF
+                    cat > config.ini <<EOF
+          [tiku]
+          provider=AI
+          endpoint=$TIKU_ENDPOINT
+          key=$TIKU_KEY
+          model=$TIKU_MODEL
+          min_interval_seconds=5
+          http_proxy=
+          submit=true
+          cover_rate=0.8
+          delay=1.0
+          true_list=正确,对,√,是
+          false_list=错误,错,×,否,不对,不正确
+          EOF
+          provider=AI
+          endpoint=$TIKU_ENDPOINT
+          key=$TIKU_KEY
+          model=$TIKU_MODEL
+          min_interval_seconds=5
+          http_proxy=
+          check_llm_connection=true
+          submit=true
+          cover_rate=0.8
+          delay=1.0
+          true_list=正确,对,√,是
+          false_list=错误,错,×,否,不对,不正确
+          [notification]
+          provider=Bark
+          url=$NOTIFY_URL
+          EOF
+
+      - name: 6. 开始刷课
         env:
           CHAOXING_USERNAME: ${{ secrets.CHAOXING_USERNAME }}
           CHAOXING_PASSWORD: ${{ secrets.CHAOXING_PASSWORD }}
           CHAOXING_COURSE_LIST: ${{ secrets.CHAOXING_COURSE_LIST }}
-        run: python main.py -u 18265615612 -p wmf07920 -l 267332042
+        run: >
+          python main.py
+          -u "$CHAOXING_USERNAME"
+          -p "$CHAOXING_PASSWORD"
+          -l "$CHAOXING_COURSE_LIST"
+          -s 2
+          -j 2
+
+      - name: 7. 上传日志（失败也上传）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaoxing-log
+          path: chaoxing.log
