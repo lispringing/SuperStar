@@ -24,6 +24,8 @@
 
 > 如果本项目对希望各位同学们给本仓库点一个免费的 Star，或者给 repo 的拥有者小春子和后续维护者 ZemuZzz 点一个 Follow，谢谢大家！
 
+> 仓库原作者小春子现在忙于考研实习，现在仓库的维护由 ZemuZzz 完成，在此感谢。
+
 ![截图](/images/star.png)
 
 <a href="https://github.com/Samueli924/chaoxing" target="blank">灵感来源</a>
@@ -78,7 +80,7 @@ fork 后的仓库由于 GitHub 内部限制，是无法直接修改为 Private �
 
 ### 3. 配置模型
 
-> 如果仅需脚本后台代看饰品，无需大模型辅助完成章节测 / 作业，可忽略本章。
+> 如果仅需脚本后台代看视频，无需大模型辅助完成章节测 / 作业，可忽略本章。
 
 复制 `config_template.ini` 为 `config.ini`（或用记事本新建），填入你的模型接口：
 
