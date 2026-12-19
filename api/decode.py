@@ -461,8 +461,8 @@ def _process_question(div_tag, font_decoder=None) -> Dict[str, Any]:
     # 排序选项（此时都已带字母前缀，排序不会打乱顺序）
     q_options.sort()
     q_options = '\n'.join(q_options)
-    
-    return {
+
+    result = {
         "id": question_id,
         "title": q_title,
         "options": q_options,
@@ -474,6 +474,36 @@ def _process_question(div_tag, font_decoder=None) -> Dict[str, Any]:
         },
     }
 
+    if q_type == "completion":
+        size_input = div_tag.find("input", attrs={"name": f"tiankongsize{question_id}"})
+        blank_count = 0
+        if size_input and str(size_input.get("value", "")).strip().isdigit():
+            blank_count = int(size_input["value"].strip())
+        else:
+            blank_count = len(div_tag.find_all("textarea", attrs={"name": re.compile(rf"^answerEditor{re.escape(question_id)}\d+$")}))
+        if blank_count > 0:
+            result["blank_count"] = blank_count
+            result["answerField"][f"tiankongsize{question_id}"] = str(blank_count)
+            for idx in range(1, blank_count + 1):
+                result["answerField"][f"answerEditor{question_id}{idx}"] = ""
+    elif q_type == "programming":
+        lang_id = 1
+        lang_input = div_tag.find("input", class_="languageSelect")
+        if lang_input and str(lang_input.get("value", "")).strip().isdigit():
+            lang_id = int(lang_input["value"].strip())
+        else:
+            ans_input = div_tag.find("input", attrs={"name": f"answer{question_id}"})
+            if ans_input and ans_input.get("value"):
+                try:
+                    parsed = json.loads(ans_input["value"])
+                    if isinstance(parsed, list) and parsed and "language" in parsed[0]:
+                        lang_id = int(parsed[0]["language"])
+                except Exception:
+                    pass
+        result["language"] = lang_id
+
+    return result
+
 
 def _get_question_type(type_code: str) -> str:
     """根据题型代码返回题型名称"""
@@ -483,6 +513,7 @@ def _get_question_type(type_code: str) -> str:
         "2": "completion",  # 填空题
         "3": "judgement",   # 判断题
         "4": "shortanswer", # 简答题
+        "17": "programming", # 程序题/编程题
     }
     
     if type_code in type_map:
