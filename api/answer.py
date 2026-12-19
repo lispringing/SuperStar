@@ -1133,10 +1133,30 @@ class AI(Tiku):
             )
             user_text = f"题目：{q_info['title']}\n选项：\n{options}"
         elif q_info['type'] == 'completion':
+            blank_count = int(q_info.get('blank_count') or 0)
+            if blank_count > 1:
+                sample = ", ".join(f'"空{i}答案"' for i in range(1, blank_count + 1))
+                system_prompt = (
+                    f"本题为填空题，共有 {blank_count} 个空（常以 ①②③ 或下划线标记）。"
+                    f"请严格按顺序返回一个长度为 {blank_count} 的 JSON 数组，"
+                    f"每个元素只填对应那个空的纯答案，不要编号、不要多余解释、不要使用 MD 语法。"
+                    f"示例回答：{{\"Answer\": [{sample}]}}。"
+                )
+            else:
+                system_prompt = (
+                    "本题为填空题，你必须根据语境和相关知识填入合适的内容，以json格式输出正确的答案，"
+                    "示例回答：{\"Answer\": [\"答案\"]}。不要使用MD语法。"
+                    "若答案含数学式子请用 LaTeX 并用 $...$ 包裹（如 $x^2$、$\\frac{a}{b}$），化学式用 \\ce{}。"
+                )
+            user_text = f"题目：{q_info['title']}"
+        elif q_info['type'] == 'programming':
             system_prompt = (
-                "本题为填空题，你必须根据语境和相关知识填入合适的内容，以json格式输出正确的答案，"
-                "示例回答：{\"Answer\": [\"答案\"]}。不要使用MD语法。"
-                "若答案含数学式子请用 LaTeX 并用 $...$ 包裹（如 $x^2$、$\\frac{a}{b}$），化学式用 \\ce{}。"
+                "本题为编程题（程序题），需要直接提交给编译判题系统。"
+                "请只输出完整、可直接编译运行并通过测试点的源代码（除非题目另有指定，默认使用 C 语言），"
+                "严格遵守题目要求的输入格式和输出格式。"
+                "严禁输出解题思路、分析文字、LaTeX 公式或 Markdown 代码块反引号。"
+                "必须以合法 JSON 格式输出，且 Answer 数组只包含一个字符串元素（即完整源代码），"
+                "示例：{\"Answer\": [\"#include <stdio.h>\\nint main() {\\n    return 0;\\n}\"]}。"
             )
             user_text = f"题目：{q_info['title']}"
         elif q_info['type'] == 'judgement':
@@ -1183,7 +1203,13 @@ class AI(Tiku):
             # 选项字母答案统一成大写、去重、排序（多选 AC 不能是换行分隔）
             if all(isinstance(a, str) and re.fullmatch(r"[A-Ha-h]", a.strip()) for a in answers):
                 return "".join(sorted({a.strip().upper() for a in answers}))
-            return "\n".join(str(a) for a in answers).strip()
+            joined = "\n".join(str(a) for a in answers).strip()
+            if q_info['type'] == 'programming':
+                joined = remove_md_json_wrapper(joined)
+                m_fence = re.search(r'^\s*```[a-zA-Z0-9_+#-]*\s*\n(.*?)\n?\s*```\s*$', joined, re.S)
+                if m_fence:
+                    joined = m_fence.group(1).strip()
+            return joined
         except Exception:
             logger.error(f"无法解析大模型输出内容，原始输出: {str(raw_content)[:200]}")
             return None

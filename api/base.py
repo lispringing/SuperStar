@@ -726,7 +726,7 @@ class Chaoxing:
             lines.append("")
             for i, q in enumerate(questions_list, 1):
                 _type_map = {"single": "单选题", "multiple": "多选题", "judgement": "判断题",
-                             "completion": "填空题", "shortanswer": "简答题"}
+                             "completion": "填空题", "shortanswer": "简答题", "programming": "程序题"}
                 _qtype = _type_map.get(str(q.get('type', '')), str(q.get('type', '')))
                 _title = re.sub(r'^【[^】]*】\s*', '', str(q.get('title', '')).strip())
                 lines.append(f"### {i}. [{_qtype}] {_title}")
@@ -1093,8 +1093,33 @@ class Chaoxing:
                 if _translated:
                     answer = "".join(sorted(set(_translated))) if q["type"] == "multiple" else _translated
             # 填充答案
-            q["answerField"][f'answer{q["id"]}'] = answer
-            logger.info(f'{q["title"]} 填写答案为 {answer}')
+            if q["type"] == "programming":
+                import html as _html
+                import json as _json
+                _code = str(answer)
+                _lang = int(q.get("language", 1))
+                _rich = (
+                    '<pre class="line-numbers hover newProcedure">'
+                    f'<code class="language-plain" lang="Plain Text">{_html.escape(_code, quote=False)}</code>'
+                    '</pre>'
+                )
+                q["answerField"][f'answer{q["id"]}'] = _json.dumps(
+                    [{"language": _lang, "answer": _rich, "answerTxt": _code}],
+                    ensure_ascii=False,
+                )
+                logger.info(f'{q["title"]} 填写程序代码 ({len(_code)} 字符, language={_lang})')
+            elif q["type"] == "completion" and q.get("blank_count", 0) > 0:
+                _blank_count = int(q["blank_count"])
+                _parts = [p.strip() for p in str(answer).splitlines() if p.strip()]
+                q["answerField"][f'tiankongsize{q["id"]}'] = str(_blank_count)
+                for _idx in range(1, _blank_count + 1):
+                    _val = _parts[_idx - 1] if _idx - 1 < len(_parts) else ""
+                    q["answerField"][f'answerEditor{q["id"]}{_idx}'] = _val
+                q["answerField"][f'answer{q["id"]}'] = answer
+                logger.info(f'{q["title"]} 填写 {_blank_count} 个空 -> {_parts[:_blank_count]}')
+            else:
+                q["answerField"][f'answer{q["id"]}'] = answer
+                logger.info(f'{q["title"]} 填写答案为 {answer}')
         cover_rate = (found_answers / total_questions) * 100
         logger.info(f"章节检测题库覆盖率： {cover_rate:.0f}%")
         # 提交模式  现在与题库绑定,留空直接提交, 1保存但不提交
@@ -1106,23 +1131,17 @@ class Chaoxing:
             questions["pyFlag"] = "1"
             logger.info(f"章节检测题库覆盖率低于{self.tiku.COVER_RATE * 100:.0f}%，不予提交")
         # 组建提交表单
-        if questions["pyFlag"] == "1":
-            for q in questions["questions"]:
-                questions.update(
-                    {
-                        f'answer{q["id"]}':
-                            q["answerField"][f'answer{q["id"]}'] if q[f'answerSource{q["id"]}'] == "cover" else '',
-                        f'answertype{q["id"]}': q["answerField"][f'answertype{q["id"]}'],
-                    }
-                )
-        else:
-            for q in questions["questions"]:
-                questions.update(
-                    {
-                        f'answer{q["id"]}': q["answerField"][f'answer{q["id"]}'],
-                        f'answertype{q["id"]}': q["answerField"][f'answertype{q["id"]}'],
-                    }
-                )
+        for q in questions["questions"]:
+            _use_value = (questions["pyFlag"] != "1") or (q[f'answerSource{q["id"]}'] == "cover")
+            questions[f'answertype{q["id"]}'] = q["answerField"][f'answertype{q["id"]}']
+            if q["type"] == "completion" and q.get("blank_count", 0) > 0:
+                _blank_count = int(q["blank_count"])
+                questions[f'tiankongsize{q["id"]}'] = str(_blank_count)
+                for _idx in range(1, _blank_count + 1):
+                    _k = f'answerEditor{q["id"]}{_idx}'
+                    questions[_k] = q["answerField"].get(_k, "") if _use_value else ""
+            else:
+                questions[f'answer{q["id"]}'] = q["answerField"][f'answer{q["id"]}'] if _use_value else ""
 
         del questions["questions"]
 
