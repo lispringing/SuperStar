@@ -99,7 +99,7 @@ def parse_args():
         "-l", "--list", type=str, default=None, help="要学习的课程ID列表, 以 , 分隔"
     )
     parser.add_argument(
-        "-s", "--speed", type=float, default=1.0, help="视频播放倍速 (默认1, 最大2)"
+        "-s", "--speed", type=float, default=None, help="视频播放倍速 (默认1, 最大2)"
     )
     parser.add_argument(
         "-j", "--jobs", type=int, default=4, help="同时进行的章节数 (默认4, 如果一个章节有多个任务点，不会限制同时处理任务点的数量)"
@@ -217,7 +217,7 @@ def build_config_from_args(args):
         "username": args.username or profile.get("username"),
         "password": args.password,
         "course_list": course_list,
-        "speed": args.speed if args.speed != 1.0 else profile.get("speed", 1.0),
+        "speed": args.speed if args.speed is not None else profile.get("speed", 1.0),
         "jobs": args.jobs,
         "notopen_action": args.notopen_action if args.notopen_action else "retry",
         "verbose": args.verbose,
@@ -420,7 +420,8 @@ class ChapterTask:
 class JobProcessor:
     STOP_POINT = {"__stop__": True}
 
-    def __init__(self, chaoxing: Chaoxing, course: dict[str, Any], tasks: list[ChapterTask], config: dict[str, Any]):
+    def __init__(self, chaoxing: Chaoxing, course: dict[str, Any], tasks: list[ChapterTask],
+                 config: dict[str, Any], progress_ctx: dict | None = None):
         if "jobs" not in config or not config["jobs"]:
             config["jobs"] = 4
         
@@ -437,6 +438,10 @@ class JobProcessor:
         self.retry_worker: threading.Thread | None = None
         self.worker_num = config["jobs"]
         self.config = config
+        self.total = len(tasks)
+        self.done = 0
+        self._progress_lock = threading.Lock()
+        self.progress_ctx = progress_ctx or {}
 
     def _stop_task(self) -> ChapterTask:
         return ChapterTask(index=sys.maxsize, point=self.STOP_POINT)
@@ -445,7 +450,15 @@ class JobProcessor:
     def _is_stop_task(task: ChapterTask) -> bool:
         return task.point.get("__stop__") is True
 
+    def _progress_line(self, done):
+        c = self.progress_ctx
+        return (f"PROGRESS course={done}/{self.total} "
+                f"overall={c.get('overall_base', 0) + done}/{c.get('overall_total', self.total)} "
+                f"course_no={c.get('idx', 1)}/{c.get('count', 1)} "
+                f"course_name={c.get('title', '')}")
+
     def run(self):
+        logger.info(self._progress_line(0))
         for task in self.tasks:
             self.task_queue.put(task)
 
@@ -468,6 +481,8 @@ class JobProcessor:
         if self.retry_worker:
             self.retry_worker.join()
 
+        return self.done
+
 
     @log_error
     def worker_thread(self):
@@ -484,6 +499,10 @@ class JobProcessor:
             match task.result:
                 case ChapterResult.SUCCESS:
                     logger.debug("Task success: {}", task.point["title"])
+                    with self._progress_lock:
+                        self.done += 1
+                        _done, _total = self.done, self.total
+                    logger.info(self._progress_line(_done))
                     self.task_queue.task_done()
                     logger.debug(f"unfinished task: {self.task_queue.unfinished_tasks}")
 
@@ -574,28 +593,57 @@ def process_chapter(chaoxing: Chaoxing, course:dict[str, Any], point:dict[str, A
     if not jobs:
         pass
 
-    # TODO: 个别章节很恶心，多到5个点，可以并行处理，将来会让不同课程不同章节的所有任务点共享一个队列，从而实现全局并行
-    job_results:list[StudyResult]=[]
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        for result in executor.map(lambda job: process_job(chaoxing, course, job, job_info, speed), jobs):
-            job_results.append(result)
-    
-    for result in job_results:
-        if result.is_failure():
+    def _run_jobs(job_list, info):
+        results = []
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            for result in executor.map(
+                    lambda job: process_job(chaoxing, course, job, info, speed), job_list):
+                results.append(result)
+        return results
+
+    # 有些章节的测验要等视频/文档完成后才会出现在任务点列表里，
+    # 所以做完第一轮后再拉一次，补做新出现的任务（常见于章节前测）。
+    processed = set()
+    current = jobs
+    for _round in range(2):
+        pending = [j for j in current if j.get("jobid") not in processed]
+        if not pending:
+            break
+        if _round > 0:
+            time.sleep(3)
+        results = _run_jobs(pending, job_info)
+        processed.update(j.get("jobid") for j in pending)
+        if any(r.is_failure() for r in results):
             return ChapterResult.ERROR
+
+        _had_media = any(j.get("type") in ("video", "document") for j in current)
+        _had_work = any(j.get("type") == "workid" for j in current)
+        if _round == 0 and _had_media and not _had_work:
+            try:
+                current, job_info = chaoxing.get_job_list(course, point)
+            except Exception as e:
+                logger.warning(f"重新读取任务点失败: {e}")
+                break
+            if job_info.get("notOpen", False):
+                return ChapterResult.NOT_OPEN
+        else:
+            break
 
     return ChapterResult.SUCCESS
 
 
 
-def process_course(chaoxing: Chaoxing, course:dict[str, Any], config: dict):
+def process_course(chaoxing: Chaoxing, course:dict[str, Any], config: dict,
+                   points=None, progress_ctx=None):
     """处理单个课程"""
     logger.info(f"开始学习课程: {course['title']}")
-    
-    # 获取当前课程的所有章节
-    point_list = chaoxing.get_course_point(
-        course["courseId"], course["clazzId"], course["cpi"]
-    )
+
+    # 获取当前课程的所有章节（已预读则直接复用）
+    if points is None:
+        point_list = chaoxing.get_course_point(
+            course["courseId"], course["clazzId"], course["cpi"]
+        )
+        points = point_list["points"]
 
     # 为了支持课程任务回滚, 采用下标方式遍历任务点
 
@@ -605,14 +653,15 @@ def process_course(chaoxing: Chaoxing, course:dict[str, Any], config: dict):
 
     tasks=[]
 
-    for i, point in enumerate(point_list["points"]):
+    for i, point in enumerate(points):
         task = ChapterTask(point=point, index=i)
         tasks.append(task)
-    p = JobProcessor(chaoxing, course, tasks, config)
-    p.run()
+    p = JobProcessor(chaoxing, course, tasks, config, progress_ctx=progress_ctx)
+    done = p.run()
 
 
     tqdm.format_sizeof = _old_format_sizeof
+    return done
 
 def filter_courses(all_course, course_list, allow_change=True):
     """过滤要学习的课程；交互模式下可沿用或修改上次选择"""
@@ -714,8 +763,49 @@ def main():
         
         # 开始学习
         logger.info(f"课程列表过滤完毕, 当前课程任务数量: {len(course_task)}")
-        for course in course_task:
-            process_course(chaoxing, course, common_config)
+        # 预读每门课的章节数，用于"账号总进度 + 课程进度"
+        _prefetched = []
+        _total_all = 0
+        for _c in course_task:
+            try:
+                _pts = chaoxing.get_course_point(_c["courseId"], _c["clazzId"], _c["cpi"])["points"]
+            except Exception as _e:
+                logger.warning(f"预读课程章节失败（稍后重试）: {_e}")
+                _pts = []
+            _prefetched.append(_pts)
+            _total_all += len(_pts)
+        logger.info(f"账号总章节数: {_total_all}（{len(course_task)} 门课）")
+
+        _done_all = 0
+        for _ci, course in enumerate(course_task):
+            _ctx = {
+                "idx": _ci + 1,
+                "count": len(course_task),
+                "title": course["title"],
+                "overall_base": _done_all,
+                "overall_total": _total_all,
+            }
+            _retries = 0
+            _course_done = 0
+            while True:
+                try:
+                    _course_done = process_course(chaoxing, course, common_config,
+                                                  points=(_prefetched[_ci] or None),
+                                                  progress_ctx=_ctx) or 0
+                    break
+                except Exception as _e:
+                    _err = f"{type(_e).__name__}: {_e}"
+                    _network = any(k in _err for k in (
+                        "ConnectionError", "Max retries exceeded", "Failed to establish",
+                        "Timeout", "ProxyError", "SSLError", "Connection aborted",
+                        "RemoteDisconnected", "Network is unreachable", "MaxRetryExceeded"))
+                    if not _network or _retries >= 10:
+                        raise
+                    _retries += 1
+                    _wait = min(300, 30 * _retries)
+                    logger.warning(f"网络异常，{_wait}s 后自动重试（{_retries}/10）：{_err[:120]}")
+                    time.sleep(_wait)
+            _done_all += _course_done
         
         logger.info("所有课程学习任务已完成")
         notification.send("chaoxing : 所有课程学习任务已完成")

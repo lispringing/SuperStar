@@ -207,6 +207,10 @@ def cmd_run(accounts, args):
         cmd += ["--only", ",".join(names)]
     if args.dry_run:
         cmd.append("--dry-run")
+    if args.yes:
+        cmd.append("--yes")
+    if args.interactive:
+        cmd.append("--interactive")
     print("执行:", " ".join(cmd[1:]))
     return subprocess.call(cmd, cwd=ROOT)
 
@@ -278,6 +282,8 @@ def main():
     run = sub.add_parser("run", help="开始运行（可指定账号）")
     run.add_argument("names", nargs="?", help="账号名，逗号分隔；省略则跑所有启用账号")
     run.add_argument("--dry-run", action="store_true")
+    run.add_argument("-y", "--yes", action="store_true", help="跳过交互，直接运行全部")
+    run.add_argument("-i", "--interactive", action="store_true", help="强制进入交互选择")
     run.set_defaults(func=cmd_run)
 
     args = p.parse_args()
