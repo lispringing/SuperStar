@@ -18,7 +18,7 @@
 - 可完成校内布置的各类如听力等带有音频/视频的题目，脚本内自动下载音频/视频，本地 Whisper 转写后作答
 - 支持多账号独立目录并发运行，实时日志 + 底部固定进度栏
 - 断网自动重试
-- 登录方式多样，可使用手机号+密码、Cookie、~~机构账号（单位+学号）~~（开发中，暂不支持）
+- 登录方式多样，可使用手机号+密码、Cookie、机构账号（单位+学号，浏览器内完成点选验证码）
 
 本项目仅供学习娱乐使用，切勿用于倒卖、售卖、二次传播等不被允许的违法违规行为，若出现以上行为，与本项目无关。使用本项目即默认已遵守该条款。
 
@@ -211,7 +211,7 @@ accounts.bat run
 | `accounts.bat run -y` | 多账号直接运行全部（跳过交互，按照默认设置 / 上一次执行后保存的信息运行） |
 | `do_homework.py --all --course ID --submit` | 批量做作业 |
 | `.venv\Scripts\python.exe cookies_import.py cookies_raw.txt` | 浏览器 cookie 转 `cookies.txt` |
-| `org_login.bat -u 学号 -p 密码 --unit 单位` | ~~机构账号登录~~（开发中，暂不支持） |
+| `org_login.bat -u 学号 -p 密码 --unit 单位` | 机构账号登录（打开 Edge 人工过验证码，自动保存 cookies） |
 | `fix_python.bat` | `.venv\Scripts\python.exe` 变成 0 字节时一键修复 |
 
 ### 可选组件

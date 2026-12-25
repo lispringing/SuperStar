@@ -175,3 +175,13 @@ runs/
 
 # 交互式运行记住的选择（含手机号）
 .run_profile.json
+
+cookies_browser.json
+_cap_*.png
+_cap_*.json
+_pw_*.py
+_driver_*.txt
+_orgtest.txt
+_login*.png
+_captcha*.png
+_pw_install.log
